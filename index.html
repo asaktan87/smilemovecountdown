@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FAQ Search</title>
+<style>
+  :root{
+    --brand-blue:#195AFA;     /* Straumann Blue */
+    --brand-gray:#36393A;     /* Straumann Gray */
+    --brand-sand:#B98C3C;     /* Sand (accent) */
+    --bg:#0c1222;             /* page bg fallback if no container */
+    --text:#fff;
+    --muted:rgba(255,255,255,.85);
+    --card:rgba(54,57,58,.55);
+    --card-brd:rgba(255,255,255,.28);
+    --hl:#fff2a3;             /* highlight color */
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:22px;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+    color:var(--text); background:var(--bg);
+    display:grid; place-items:center;
+  }
+  .wrap{ width:min(980px, 96vw); }
+  .title{ margin:0 0 6px; font-weight:900; font-size:clamp(22px,3.6vw,32px); }
+  .sub{ margin:0 0 16px; color:var(--muted); font-size:14px; }
+
+  .searchbar{
+    display:flex; align-items:center; gap:10px;
+    background:var(--card);
+    border:1px solid var(--card-brd);
+    border-radius:14px; padding:10px 12px;
+    backdrop-filter: blur(10px) saturate(1.1);
+  }
+  .searchbar input{
+    all:unset; flex:1; font-size:16px; line-height:1.4;
+  }
+  .chip{
+    font-size:12px; color:#06101B; background:var(--brand-blue);
+    font-weight:700; padding:4px 10px; border-radius:999px;
+  }
+
+  .meta{
+    margin-top:8px; font-size:12px; color:var(--muted);
+    display:flex; gap:8px; align-items:center; flex-wrap:wrap;
+  }
+
+  .list{
+    margin-top:16px;
+    background:var(--card); border:1px solid var(--card-brd);
+    border-radius:16px; overflow:hidden;
+  }
+
+  details.faq{
+    border-top:1px solid rgba(255,255,255,.12);
+    background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+  }
+  details.faq:first-of-type{ border-top:0; }
+  summary{
+    list-style:none;
+    padding:14px 16px;
+    cursor:pointer;
+    display:flex; align-items:center; gap:10px;
+  }
+  summary::-webkit-details-marker{ display:none; }
+  .q{
+    font-weight:800; font-size:16px; line-height:1.3;
+  }
+  .tags{
+    margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;
+  }
+  .tag{
+    font-size:11px; color:#0c1222; background:#dfe8ff;
+    border:1px solid rgba(25,90,250,.35);
+    padding:2px 8px; border-radius:999px;
+  }
+  .a{
+    padding:0 16px 16px 44px;
+    color:var(--muted); font-size:14px; line-height:1.5;
+  }
+  mark{ background:var(--hl); color:#1a1a1a; padding:0 .1em; border-radius:.15em; }
+  .count{ font-weight:700; color:#cfe; }
+  .empty{
+    padding:22px; text-align:center; color:var(--muted); font-size:14px;
+  }
+
+  /* Keyboard focus */
+  summary:focus{ outline:2px solid var(--brand-sand); outline-offset:3px; border-radius:12px; }
+
+  /* Small helper row */
+  .help{ margin-top:10px; font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1 class="title">FAQ Search</h1>
+    <p class="sub">Start typing to find answers instantly. Use <b>↑/↓</b> to move, <b>Enter</b> to open.</p>
+
+    <div class="searchbar">
+      <input id="q" placeholder="Search FAQs… (e.g., benefits, laptop, travel policy)" aria-label="Search FAQs" autocomplete="off" />
+      <span class="chip" id="chip">0 results</span>
+    </div>
+    <div class="meta help">Tip: results are ranked by relevance (title, tags, then answer). Typos are tolerated.</div>
+
+    <div id="list" class="list" role="list"></div>
+  </div>
+
+<script>
+/* =======================
+   EDIT YOUR FAQ ENTRIES
+   =======================
+   - title: the question
+   - answer: HTML allowed (<a>, <b>, <ul>…)
+   - tags: extra keywords/synonyms (improves findability)
+*/
+const FAQS = [
+  {
+    title: "How do I reset my Straumann account password?",
+    answer: "Visit <a href='#'>password reset</a>, enter your company email, and follow the instructions. If you’re locked out, contact IT Service Desk.",
+    tags: ["login", "forgot", "locked", "IT"]
+  },
+  {
+    title: "Where can I find the Travel & Expense policy?",
+    answer: "The latest policy is in SharePoint → People → Policies → Travel & Expense. Mileage, hotel limits, and receipt rules are covered there.",
+    tags: ["travel", "expenses", "concur", "per diem", "policy"]
+  },
+  {
+    title: "How do I order a laptop or accessories?",
+    answer: "Create an IT request with the item you need (model, quantity, cost center). Standard lead time is 5–10 business days.",
+    tags: ["hardware", "it", "equipment", "computer", "keyboard", "dock"]
+  },
+  {
+    title: "What is the Smile Movement?",
+    answer: "A global initiative uniting employees to walk, run, and cycle. Every km is matched with donations to the Straumann Group Foundation.",
+    tags: ["smile", "movement", "donation", "foundation"]
+  }
+];
+
+/* =======================
+   SEARCH ENGINE (vanilla)
+   ======================= */
+
+/* Simple tokenizer: lowercases, removes accents, splits on non-letters/digits */
+const normalize = s =>
+  s.toLowerCase()
+   .normalize('NFD').replace(/\p{Diacritic}/gu,'')
+   .replace(/&nbsp;/g,' ');
+
+const tokenize = s => normalize(s).match(/[a-z0-9]+/g) || [];
+
+/* quick Levenshtein distance (small strings) */
+function editDistance(a,b){
+  a=normalize(a); b=normalize(b);
+  const m=a.length, n=b.length;
+  if(!m || !n) return m||n;
+  const dp=new Array(n+1);
+  for(let j=0;j<=n;j++) dp[j]=j;
+  for(let i=1;i<=m;i++){
+    let prev=dp[0], tmp; dp[0]=i;
+    for(let j=1;j<=n;j++){
+      tmp=dp[j];
+      dp[j]=a[i-1]===b[j-1]? prev : 1+Math.min(prev, dp[j-1], dp[j]);
+      prev=tmp;
+    }
+  }
+  return dp[n];
+}
+
+/* scoring: higher is better */
+function scoreEntry(entry, terms){
+  if(!terms.length) return 0;
+  const tTokens = terms;
+
+  const titleTokens = tokenize(entry.title);
+  const answerTokens = tokenize(entry.answer);
+  const tagTokens = (entry.tags||[]).flatMap(tokenize);
+
+  let score = 0;
+
+  for(const t of tTokens){
+    const exactTitle = titleTokens.includes(t) ? 1 : 0;
+    const exactTag   = tagTokens.includes(t) ? 1 : 0;
+    const exactAns   = answerTokens.includes(t) ? 1 : 0;
+
+    // small fuzzy boost if near match (distance 1 or 2 on short tokens)
+    let fuzzy = 0;
+    if(!exactTitle && t.length >= 4){
+      const cand = [...titleTokens, ...tagTokens].slice(0,50);
+      for(const c of cand){
+        const d = editDistance(t, c);
+        if(d===1) { fuzzy = 0.6; break; }
+        if(d===2) { fuzzy = Math.max(fuzzy, 0.3); }
+      }
+    }
+
+    score += exactTitle * 3.0 + exactTag * 2.0 + exactAns * 1.0 + fuzzy;
+  }
+  return score;
+}
+
+/* highlight terms in text (simple word boundary match) */
+function highlight(html, terms){
+  if(!terms.length) return html;
+  const escaped = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+  const rx = new RegExp(`\\b(${escaped.join('|')})\\b`, 'gi');
+  return html.replace(rx, m => `<mark>${m}</mark>`);
+}
+
+/* Render list */
+const $q = document.getElementById('q');
+const $list = document.getElementById('list');
+const $chip = document.getElementById('chip');
+
+function render(results, terms){
+  $list.innerHTML = '';
+  if(results.length === 0){
+    $list.innerHTML = `<div class="empty">No results. Try different keywords.</div>`;
+    $chip.textContent = `0 results`;
+    return;
+  }
+  $chip.textContent = `${results.length} result${results.length>1?'s':''}`;
+
+  const frag = document.createDocumentFragment();
+  results.forEach((r, idx) => {
+    const d = document.createElement('details');
+    d.className = 'faq'; d.setAttribute('role','listitem');
+
+    const s = document.createElement('summary');
+    s.innerHTML = `<span class="q">${highlight(r.title, terms)}</span>`;
+    s.dataset.index = idx;
+
+    // tags
+    if(r.tags && r.tags.length){
+      const tags = document.createElement('div'); tags.className = 'tags';
+      r.tags.slice(0,5).forEach(t=>{
+        const el = document.createElement('span');
+        el.className = 'tag';
+        el.textContent = t;
+        tags.appendChild(el);
+      });
+      s.appendChild(tags);
+    }
+
+    const a = document.createElement('div');
+    a.className = 'a';
+    a.innerHTML = highlight(r.answer, terms);
+
+    d.appendChild(s);
+    d.appendChild(a);
+    frag.appendChild(d);
+  });
+  $list.appendChild(frag);
+}
+
+/* filter + rank */
+function runSearch(){
+  const terms = tokenize($q.value);
+  if(terms.length === 0){
+    // Show all (sorted by title)
+    const all = [...FAQS].sort((a,b)=>a.title.localeCompare(b.title));
+    render(all, []);
+    return;
+  }
+  const withScores = FAQS.map(f => ({...f, __score: scoreEntry(f, terms)}))
+                         .filter(f => f.__score > 0)
+                         .sort((a,b)=> b.__score - a.__score || a.title.localeCompare(b.title));
+  render(withScores, terms);
+}
+
+/* debounce */
+let tmr=null;
+$q.addEventListener('input', ()=>{
+  clearTimeout(tmr);
+  tmr = setTimeout(runSearch, 120);
+});
+
+/* keyboard nav: up/down to move between summaries; Enter toggles */
+document.addEventListener('keydown', (e)=>{
+  const items = [...$list.querySelectorAll('summary')];
+  if(!items.length) return;
+
+  const idx = items.findIndex(el => el === document.activeElement);
+  if(e.key === 'ArrowDown'){
+    e.preventDefault();
+    const next = items[Math.min(items.length-1, Math.max(0, idx+1))] || items[0];
+    next.focus();
+  } else if(e.key === 'ArrowUp'){
+    e.preventDefault();
+    const prev = items[Math.max(0, idx-1)] || items[0];
+    prev.focus();
+  } else if(e.key === 'Enter' && document.activeElement && document.activeElement.tagName === 'SUMMARY'){
+    e.preventDefault();
+    document.activeElement.parentElement.open = !document.activeElement.parentElement.open;
+  }
+});
+
+/* initial render */
+runSearch();
+</script>
+</body>
+</html>
